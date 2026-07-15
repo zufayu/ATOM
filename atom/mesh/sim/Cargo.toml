@@ -1,0 +1,20 @@
+[package]
+name = "atomesh-sim"
+version = "0.1.0"
+edition = "2021"
+
+# ATOMSim —离散事件性能仿真器 for ATOM PD-disagg 部署 (M1)。
+# 独立 crate（ATOM 无 cargo workspace），path 依赖 mesh 以复用生产路由策略
+# (LoadBalancingPolicy) 和 Worker —— 决定 10：路由零 diverge。
+
+[[bin]]
+name = "atomsim"
+path = "src/main.rs"
+
+[lib]
+name = "atomsim"
+path = "src/lib.rs"
+
+[dependencies]
+atomesh = { path = ".." }          # lib name = `mesh`; 提供 policies::* / core::Worker
+anyhow = "1"
