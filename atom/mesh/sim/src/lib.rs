@@ -17,6 +17,18 @@
 //!   runtime    DisaggRuntime main loop
 //!   collector  TTFT/ITL P50/p99
 
+// DES core (no mesh dependency — independently compilable):
+pub mod clock;
+pub mod kv;
+pub mod perf_model;
+pub mod request;
+
+// DES runtime + mesh-backed routing:
+pub mod collector;
+pub mod router;
+pub mod runtime;
+pub mod worker;
+
 // Linkage proof: sim can name atomesh's production routing types. If this
 // `use` compiles, decision 10's "reuse atomesh policies" is validated at the
 // crate level (not just source analysis).

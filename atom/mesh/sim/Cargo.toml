@@ -18,3 +18,5 @@ path = "src/lib.rs"
 [dependencies]
 atomesh = { path = ".." }          # lib name = `mesh`; 提供 policies::* / core::Worker
 anyhow = "1"
+futures = "0.3"                    # block_on the (await-free) async select_worker
+rand = "0.8"                       # synthetic Poisson arrival generation
