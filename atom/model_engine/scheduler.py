@@ -470,7 +470,11 @@ class Scheduler:
         *,
         state_runtime: StateRuntime = DEFAULT_STATE_RUNTIME,
     ):
-        self.max_num_seqs = config.max_num_seqs
+        # DELIBERATE SLOWDOWN -- perf-check detection test only. Never merge.
+        # Capped below every judged concurrency level so all three drop; a
+        # halving would leave c=64/128 untouched and only one level down,
+        # which the family criterion is designed NOT to call a regression.
+        self.max_num_seqs = min(config.max_num_seqs, 16)
         self.max_num_batched_tokens = config.max_num_batched_tokens
         self.long_prefill_token_threshold = config.long_prefill_token_threshold
         self.max_model_len = config.max_model_len
