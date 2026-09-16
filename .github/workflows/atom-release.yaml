@@ -92,10 +92,10 @@ jobs:
             echo "wheel_version=${WHEEL_VERSION}" >> "$GITHUB_OUTPUT"
             echo "Building version: ${WHEEL_VERSION}"
           else
-            WHEEL_VERSION=$(python3 -c "
-            import subprocess
-            describe = subprocess.run(['git', 'describe', '--tags', '--dirty'], capture_output=True, text=True).stdout.strip()
-            print(describe.lstrip('v'))")
+            # `python3 -c` does not dedent: an indented first line is an
+            # IndentationError, which is what this was. git describe is enough
+            # on its own here.
+            WHEEL_VERSION=$(git describe --tags --dirty | sed 's/^v//')
             echo "wheel_version=${WHEEL_VERSION}" >> "$GITHUB_OUTPUT"
             echo "Building version: ${WHEEL_VERSION}"
           fi
