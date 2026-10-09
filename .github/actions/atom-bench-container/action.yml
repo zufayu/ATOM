@@ -76,9 +76,21 @@ runs:
           "${{ inputs.container-name }}" \
           bash -lc 'bash /workspace/.github/scripts/download_model_with_lock.sh "$MODEL_ID" "$TARGET_DIR"'; then
           echo "Model ready: ${model_dir}"
-        elif [ "${{ inputs.download-required }}" = "true" ]; then
+        elif [ "${{ inputs.download-required }}" = "true" ] \
+             && [ -z "${DUMMY_WEIGHT_ARGS:-}" ]; then
           echo "Model download failed for '${{ inputs.model-path }}'. Aborting."
           exit 1
+        elif [ -n "${DUMMY_WEIGHT_ARGS:-}" ]; then
+          # A caller that loads dummy weights does not require the weights.
+          # DUMMY_WEIGHT_ARGS is workflow-level env, inherited into this step,
+          # and only the PR perf check sets it: --load_dummy=xavier generates
+          # weights in 0.33s across 8 ranks with zero shards read from disk, so
+          # the files this step failed to fetch are ones that job never opens.
+          # Making them a hard prerequisite cost five of the ten cells of run
+          # 37892302140, on one runner down to 2 MB of disk, minutes before any
+          # model would have started. Config and tokenizer are still needed,
+          # and the server fetches those online.
+          echo "::warning::Failed to download ${{ inputs.model-path }}; continuing because DUMMY_WEIGHT_ARGS is set and the weights are not read"
         else
           echo "::warning::Failed to download ${{ inputs.model-path }}, will use HF online"
         fi
