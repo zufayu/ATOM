@@ -411,7 +411,14 @@ print("NCCL_ALLREDUCE_OK", t[0].item(), flush=True)
 EOF' || true
     "${ENGINE}" exec -e NCCL_DEBUG=INFO "${CONTAINER}" \
         bash -lc 'torchrun --nproc_per_node=2 --nnodes=1 /tmp/nccl_probe.py' 2>&1 \
-        | grep -viE '^[[:space:]]*$' | tail -60 | sed 's/^/  /' || true
+        | grep -viE '^[[:space:]]*$' | tail -40 | sed 's/^/  default  /' || true
+
+    echo "========== TEMP net diag: same all_reduce, NCCL_SOCKET_IFNAME=lo =========="
+    # The controlled half. Only the interface differs, so a pass here says the
+    # 10.13 address was the whole problem and nothing else was.
+    "${ENGINE}" exec -e NCCL_DEBUG=WARN -e NCCL_SOCKET_IFNAME=lo "${CONTAINER}" \
+        bash -lc 'torchrun --nproc_per_node=2 --nnodes=1 /tmp/nccl_probe.py' 2>&1 \
+        | grep -viE '^[[:space:]]*$' | tail -20 | sed 's/^/  lo       /' || true
     echo "========== TEMP net diag: end =========="
 }
 
