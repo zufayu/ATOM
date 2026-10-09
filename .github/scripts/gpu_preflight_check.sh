@@ -346,4 +346,57 @@ if [ "${hip_rc}" -ne 0 ] && { [ "${GPU_PREFLIGHT_KILL_DOCKER}" = "1" ] || [ "${G
     set -e
 fi
 
+# TEMPORARY DIAGNOSTIC -- revert once the question below is answered.
+#
+# Every GPU job of perf-check run 37773100052 died in NCCL bootstrap, on two
+# different runners, connecting to the runner's OWN address:
+#
+#   connect to 10.13.0.138<54637> No route to host   (pit2-p03-g38)
+#   connect to 10.13.0.151<37513> No route to host   (pit2-p03-g51)
+#
+# Ruled out by checking, not by assuming: one bad runner (two behave alike),
+# the image (same tag and digest as the nightly), the network mode
+# (--network=host, same shared action), dirty GPUs (this very script passed:
+# 8 cards at 0%, no KFD PIDs), contention (the nightly had the machine six
+# hours earlier), and the quantization path (its traceback is two and a half
+# minutes LATER than the first NCCL failure, so it is a symptom). Gloo
+# connects every rank on the hosts where NCCL will not.
+#
+# What no log so far can say: which interface NCCL picked, and whether that
+# address is reachable from inside the container at all. Those two have
+# different fixes, so measure rather than guess. Nothing here changes
+# behaviour -- every command is guarded and the exit status is untouched.
+preflight_net_diag() {
+    [ -n "${CONTAINER}" ] || return 0
+    echo "========== TEMP net diag: addresses =========="
+    ip -o addr show 2>&1 | sed 's/^/  host      /' || true
+    "${ENGINE}" exec "${CONTAINER}" ip -o addr show 2>&1 | sed 's/^/  container /' || true
+
+    echo "========== TEMP net diag: netns (equal => --network=host took) =========="
+    echo "  host:      $(readlink /proc/self/ns/net 2>&1 || true)"
+    echo "  container: $("${ENGINE}" exec "${CONTAINER}" readlink /proc/self/ns/net 2>&1 || true)"
+
+    echo "========== TEMP net diag: the host's own 10.13.x, from inside =========="
+    local self
+    self=$(ip -o -4 addr show 2>/dev/null | awk '{print $4}' | cut -d/ -f1 \
+             | grep '^10[.]13[.]' | head -1) || true
+    echo "  host 10.13 address: ${self:-<none found>}"
+    if [ -n "${self}" ]; then
+        "${ENGINE}" exec "${CONTAINER}" ping -c2 -W2 "${self}" 2>&1 \
+          | tail -4 | sed 's/^/  /' || true
+    fi
+
+    echo "========== TEMP net diag: two-rank all_reduce, NCCL_DEBUG=INFO =========="
+    # The smallest thing that reproduces the failure, and the only way to see
+    # which interface NCCL selected and why it rejected it.
+    "${ENGINE}" exec -e NCCL_DEBUG=INFO -e PROBE="$1" "${CONTAINER}" \
+        bash -lc 'torchrun --nproc_per_node=2 --nnodes=1 -c "$PROBE"' 2>&1 \
+        | grep -viE '^[[:space:]]*$' | tail -70 | sed 's/^/  /' || true
+    echo "========== TEMP net diag: end =========="
+}
+
+set +e
+preflight_net_diag 'import torch,torch.distributed as dist; dist.init_process_group("nccl"); t=torch.ones(8,device=f"cuda:{dist.get_rank()}"); dist.all_reduce(t); print("NCCL_ALLREDUCE_OK",t[0].item(),flush=True)'
+set -e
+
 exit "${hip_rc}"
