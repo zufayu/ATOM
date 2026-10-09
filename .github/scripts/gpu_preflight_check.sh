@@ -368,35 +368,57 @@ fi
 # behaviour -- every command is guarded and the exit status is untouched.
 preflight_net_diag() {
     [ -n "${CONTAINER}" ] || return 0
-    echo "========== TEMP net diag: addresses =========="
-    ip -o addr show 2>&1 | sed 's/^/  host      /' || true
-    "${ENGINE}" exec "${CONTAINER}" ip -o addr show 2>&1 | sed 's/^/  container /' || true
 
+    # The container has no `ip` and no `ping`; python is the only thing we can
+    # rely on in there. The netns inode is read from /proc, which always works.
+    echo "========== TEMP net diag: host interfaces =========="
+    ip -o -4 addr show 2>&1 | sed 's/^/  /' || true
     echo "========== TEMP net diag: netns (equal => --network=host took) =========="
     echo "  host:      $(readlink /proc/self/ns/net 2>&1 || true)"
     echo "  container: $("${ENGINE}" exec "${CONTAINER}" readlink /proc/self/ns/net 2>&1 || true)"
 
-    echo "========== TEMP net diag: the host's own 10.13.x, from inside =========="
     local self
     self=$(ip -o -4 addr show 2>/dev/null | awk '{print $4}' | cut -d/ -f1 \
              | grep '^10[.]13[.]' | head -1) || true
-    echo "  host 10.13 address: ${self:-<none found>}"
-    if [ -n "${self}" ]; then
-        "${ENGINE}" exec "${CONTAINER}" ping -c2 -W2 "${self}" 2>&1 \
-          | tail -4 | sed 's/^/  /' || true
-    fi
+    echo "========== TEMP net diag: can a socket reach ${self:-?} in there? =========="
+    # Exactly what NCCL's bootstrap does: listen on the routable address, then
+    # connect to it. If this says EHOSTUNREACH the host rejects its own traffic
+    # and NCCL never had a chance; if it connects, NCCL's failure is its own.
+    "${ENGINE}" exec -e SELF="${self}" "${CONTAINER}" python3 -c '
+import os, socket, errno
+a = os.environ.get("SELF") or ""
+for host in [a, "127.0.0.1"]:
+    if not host: continue
+    try:
+        srv = socket.socket(); srv.bind((host, 0)); srv.listen(1)
+        port = srv.getsockname()[1]
+        c = socket.socket(); c.settimeout(5); c.connect((host, port))
+        print(f"  connect {host}:{port} OK"); c.close(); srv.close()
+    except OSError as e:
+        print(f"  connect {host} FAILED {errno.errorcode.get(e.errno, e.errno)} {e}")
+' 2>&1 | sed 's/^/  /' || true
 
     echo "========== TEMP net diag: two-rank all_reduce, NCCL_DEBUG=INFO =========="
-    # The smallest thing that reproduces the failure, and the only way to see
-    # which interface NCCL selected and why it rejected it.
-    "${ENGINE}" exec -e NCCL_DEBUG=INFO -e PROBE="$1" "${CONTAINER}" \
-        bash -lc 'torchrun --nproc_per_node=2 --nnodes=1 -c "$PROBE"' 2>&1 \
-        | grep -viE '^[[:space:]]*$' | tail -70 | sed 's/^/  /' || true
+    # torchrun takes a script path, not -c, so stage one. This is the smallest
+    # thing that reproduces the failure and the only way to see which interface
+    # NCCL selected and why it rejected it.
+    "${ENGINE}" exec "${CONTAINER}" bash -lc 'cat > /tmp/nccl_probe.py <<EOF
+import torch, torch.distributed as dist
+dist.init_process_group("nccl")
+t = torch.ones(8, device=f"cuda:{dist.get_rank()}")
+dist.all_reduce(t)
+print("NCCL_ALLREDUCE_OK", t[0].item(), flush=True)
+EOF' || true
+    "${ENGINE}" exec -e NCCL_DEBUG=INFO "${CONTAINER}" \
+        bash -lc 'torchrun --nproc_per_node=2 --nnodes=1 /tmp/nccl_probe.py' 2>&1 \
+        | grep -viE '^[[:space:]]*$' | tail -60 | sed 's/^/  /' || true
     echo "========== TEMP net diag: end =========="
 }
 
+
+
 set +e
-preflight_net_diag 'import torch,torch.distributed as dist; dist.init_process_group("nccl"); t=torch.ones(8,device=f"cuda:{dist.get_rank()}"); dist.all_reduce(t); print("NCCL_ALLREDUCE_OK",t[0].item(),flush=True)'
+preflight_net_diag
 set -e
 
 exit "${hip_rc}"
